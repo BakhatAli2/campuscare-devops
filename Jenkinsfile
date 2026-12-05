@@ -4,7 +4,7 @@ pipeline {
   triggers { githubPush() }          // GitHub webhook se auto-trigger
 
   environment {
-    IMAGE = 'YOUR_DOCKERHUB_USERNAME/campuscare'   // <-- apna Docker Hub username
+    IMAGE = 'bakhatali/campuscare'   // <-- apna Docker Hub username
     TAG   = "${env.BUILD_NUMBER}"
     COMPOSE_PROJECT_NAME = 'campuscare'
   }
