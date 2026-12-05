@@ -171,3 +171,4 @@ Enter the registered email, copy the emailed reset code into the form, and choos
 
 ## DevOps Pipeline
 This project is built and deployed with Jenkins and Docker. (Section by Ali)
+This project uses Git, Jenkins, Docker, Prometheus and Grafana. (Section by partner)
