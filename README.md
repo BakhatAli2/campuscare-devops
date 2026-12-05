@@ -173,3 +173,5 @@ Enter the registered email, copy the emailed reset code into the form, and choos
 This project is built and deployed with Jenkins and Docker. (Section by Ali)
 This project uses Git, Jenkins, Docker, Prometheus and Grafana. (Section by partner)
 Automated pipeline test: Jenkins triggers on every push.
+
+Monitoring check: dashboard keeps working after redeploy.
