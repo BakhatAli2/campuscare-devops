@@ -168,3 +168,6 @@ features in the enterprise specification.
 The shared web and Android sign-in screen offers **Forgot password?** for every account role. On the API host configure `Smtp__Host`, `Smtp__Port` (default 587), `Smtp__From`, and, for authenticated relays, `Smtp__Username` and `Smtp__Password`. The SMTP relay must support STARTTLS and allow your sender address. Configure these server-side. Use an account with a real inbox to test delivery.
 
 Enter the registered email, copy the emailed reset code into the form, and choose a new password of 10–128 characters. The code expires after 20 minutes and becomes invalid once the password is changed. Keep ASP.NET Core Data Protection keys on persistent storage if codes must survive redeployment. Existing sessions expire on their original schedule. Rebuild the APK to include the updated sign-in screen.
+
+## DevOps Pipeline
+This project is built and deployed with Jenkins and Docker. (Section by Ali)
