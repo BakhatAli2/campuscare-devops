@@ -77,6 +77,7 @@ using (var scope = app.Services.CreateScope())
 app.MapCampusEndpoints();
 app.MapHub<ComplaintHub>("/hubs/complaints").RequireAuthorization();
 app.MapFallbackToFile("index.html");
+app.MapGet("/healthz", () => Results.Ok("ok"));
 app.Run();
 
 public partial class Program { }
