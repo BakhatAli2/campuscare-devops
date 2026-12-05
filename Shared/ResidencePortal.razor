@@ -1,0 +1,366 @@
+@namespace CampusCare.Shared
+@inject ApiClient Api
+
+<div class="heading">
+    <div><h1>Residence portal</h1><p>Room availability, allocation decisions and announcements</p></div>
+    <button disabled="@busy" @onclick="Reload">Refresh</button>
+</div>
+@if (message is not null) { <p class="success" role="status">@message</p> }
+@if (error is not null) { <p class="error" role="alert">@error</p> }
+@if (overview is null)
+{
+    <p role="status">@(busy ? "Loading residences…" : "Residence data is unavailable.")</p>
+}
+else
+{
+    <div class="metrics">
+        <article class="panel metric"><span>Hostels</span><strong>@overview.Hostels.Length</strong></article>
+        <article class="panel metric"><span>Rooms</span><strong>@overview.Rooms.Length</strong></article>
+        <article class="panel metric"><span>Available beds</span><strong>@overview.Rooms.Sum(room => room.Capacity - room.Occupied)</strong></article>
+        <article class="panel metric"><span>Pending requests</span><strong>@overview.Allocations.Count(row => row.Status == "Pending")</strong></article>
+    </div>
+    <nav class="residence-tabs" aria-label="Residence sections">
+        @foreach (var tab in Tabs)
+        {
+            <button class="@(section == tab ? "primary" : "")" @onclick="() => section = tab" aria-pressed="@(section == tab)">@tab</button>
+        }
+    </nav>
+    @if (section == "Rooms")
+    {
+        <section class="panel">
+            <div class="heading compact"><h2>Room inventory</h2><input aria-label="Search rooms" placeholder="Search hostel or room" @bind="search" @bind:event="oninput" /></div>
+            <div class="scroll"><table><thead><tr><th>Hostel</th><th>Room</th><th>Occupancy</th><th>Available</th>@if (Student || Manager) { <th>Action</th> }</tr></thead><tbody>
+                @foreach (var room in overview.Rooms.Where(room => $"{room.Hostel} {room.Number} {room.Building} {room.Floor} {room.RoomType}".Contains(search, StringComparison.OrdinalIgnoreCase)))
+                {
+                    <tr><td>@room.Hostel<small>@room.Building @room.Floor</small></td><td>@room.Number<small>@room.RoomType</small></td>
+                        <td><progress value="@room.Occupied" max="@room.Capacity" aria-label="Occupied beds"></progress><small>@room.Occupied / @room.Capacity occupied</small></td>
+                        <td><span class="pill">@(room.Capacity - room.Occupied) beds</span></td>
+                        @if (Student)
+                        {
+                            <td><button disabled="@(busy || room.Occupied >= room.Capacity || HasRequest)" @onclick="() => Request(room.Id)">Request bed</button></td>
+                        }
+                        else if (Manager)
+                        {
+                            <td>
+                                <button disabled="@busy" @onclick="() => OpenRoom(room)">Open room</button>
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody></table></div>
+            @if (overview.Rooms.Length == 0) { <p>No rooms are available in this workspace.</p> }
+            @if (Student && HasRequest) { <small>You already have an allocation or pending request. Open Allocations to check its status.</small> }
+        </section>
+        @if (selectedRoom is { } roomRecord)
+        {
+            <section class="panel stack">
+                <div class="heading compact"><h2>@roomRecord.Hostel · @roomRecord.Number</h2>
+                    <button @onclick="() => selectedRoom = null">Close room</button>
+                </div>
+                @if (Admin)
+                {
+                    <div class="residence-actions">
+                        <label>Room number<input maxlength="24" @bind="editNumber" /></label>
+                        <label>Capacity<input type="number" min="1" max="30" @bind="editCapacity" /></label>
+                        <label>Building<input maxlength="80" @bind="editBuilding" /></label>
+                        <label>Floor<input maxlength="24" @bind="editFloor" /></label>
+                        <label>Room type<input maxlength="40" @bind="editRoomType" /></label>
+                        <button disabled="@busy" @onclick="SaveRoom">Save room</button>
+                    </div>
+                }
+                <label>Inspection notes<textarea maxlength="300" @bind="inspection"></textarea></label>
+                <button disabled="@busy" @onclick="RecordInspection">Record inspection</button>
+                <h3>Room history</h3>
+                @if (roomHistory.Length == 0) { <p>No events recorded.</p> }
+                @foreach (var entry in roomHistory)
+                {
+                    <div class="event"><div><strong>@entry.Event</strong>
+                        <small>@entry.At.ToLocalTime().ToString("dd MMM, HH:mm") · @entry.Room @entry.Destination</small>
+                        <small>@entry.Notes</small>
+                    </div></div>
+                }
+            </section>
+        }
+    }
+    else if (section == "Hostels")
+    {
+        <div class="columns">
+            @foreach (var hostel in overview.Hostels)
+            {
+                <section class="panel">
+                    <div class="heading compact">
+                        <h2>@hostel.Name</h2><span class="pill">@hostel.ResidenceType</span>
+                    </div>
+                    <p>@hostel.Code · @overview.Rooms.Count(room => room.HostelId == hostel.Id) rooms</p>
+                    <p class="hostel-policy">@(string.IsNullOrWhiteSpace(hostel.Policy) ? "No policy published." : hostel.Policy)</p>
+                    @if (Admin) { <button @onclick="() => EditHostel(hostel)">Edit hostel</button> }
+                </section>
+            }
+        </div>
+    }
+    else if (section == "Allocations")
+    {
+        <section class="panel">
+            <h2>@(Student ? "My allocation history" : "Allocation review")</h2>
+            @if (overview.Allocations.Length == 0) { <p>No allocation requests yet.</p> }
+            @foreach (var row in overview.Allocations)
+            {
+                <article class="residence-row">
+                    <div><strong>@row.Hostel · @row.Room</strong><small>@row.Student · @row.Created.ToLocalTime().ToString("dd MMM yyyy")</small><small>@row.Decision</small></div>
+                    <span class="pill">@row.Status</span>
+                    @if (row.Status == "Active" && row.CheckedIn) { <span class="pill">Checked in</span> }
+                    @if (Manager && row.Status == "Pending")
+                    {
+                        <div class="residence-actions">
+                            <button class="primary" disabled="@busy" @onclick='() => Decide(row.Id, "Active")'>Approve</button>
+                            <button disabled="@busy" @onclick="() => rejectId = row.Id">Reject</button>
+                        </div>
+                    }
+                    @if (Manager && row.Status == "Active")
+                    {
+                        @if (!row.CheckedIn)
+                        {
+                            <button disabled="@busy" @onclick="() => CheckIn(row.Id)">Check in</button>
+                        }
+                        <button disabled="@busy" @onclick="() => BeginTransfer(row.Id)">Transfer room</button>
+                        <button disabled="@busy" @onclick='() => Decide(row.Id, "Completed")'>@(row.CheckedIn ? "Check out" : "Release bed")</button>
+                        @if (transferId == row.Id)
+                        {
+                            <div class="residence-actions">
+                                <label>Destination<select @bind="destination">
+                                    <option value="@Guid.Empty">Choose room</option>
+                                    @foreach (var target in overview.Rooms.Where(r => (r.Hostel != row.Hostel || r.Number != row.Room) && r.Occupied < r.Capacity))
+                                    {
+                                        <option value="@target.Id">@target.Hostel · @target.Number</option>
+                                    }
+                                </select></label>
+                                <label>Reason<input maxlength="300" @bind="transferReason" /></label>
+                                <button disabled="@busy" @onclick="() => Transfer(row.Id)">Confirm transfer</button>
+                                <button @onclick="() => transferId = null">Cancel</button>
+                            </div>
+                        }
+                    }
+                    @if (rejectId == row.Id)
+                    {
+                        <div class="residence-actions"><input aria-label="Rejection reason" placeholder="Reason" maxlength="300" @bind="reason" />
+                            <button disabled="@busy" @onclick='() => Decide(row.Id, "Rejected")'>Confirm rejection</button>
+                            <button @onclick="() => rejectId = null">Cancel</button>
+                        </div>
+                    }
+                </article>
+            }
+        </section>
+    }
+    else if (section == "Announcements")
+    {
+        <div class="columns">
+            <section class="panel">
+                <h2>Published announcements</h2>
+                @if (overview.Announcements.Length == 0) { <p>No announcements yet.</p> }
+                @foreach (var bulletin in overview.Announcements)
+                {
+                    <article class="bulletin"><small>@bulletin.Published.ToLocalTime().ToString("dd MMM yyyy")</small>
+                        <h3>@bulletin.Title</h3><p>@bulletin.Body</p>
+                    </article>
+                }
+            </section>
+            @if (Manager)
+            {
+                <section class="panel stack">
+                    <h2>Publish an announcement</h2>
+                    <label>Audience<select @bind="audience">
+                        <option value="">@(Admin ? "All hostels" : "Choose a hostel")</option>
+                        @foreach (var hostel in overview.Hostels) { <option value="@hostel.Id">@hostel.Name</option> }
+                    </select></label>
+                    <label>Title<input maxlength="100" @bind="title" /></label>
+                    <label>Message<textarea maxlength="1600" @bind="body"></textarea></label>
+                    <button class="primary" disabled="@busy" @onclick="Publish">Publish</button>
+                </section>
+            }
+        </div>
+    }
+    else if (Admin)
+    {
+        <div class="columns">
+            <section class="panel stack">
+                <h2>@(editHostelId.HasValue ? "Edit hostel" : "Add hostel")</h2>
+                <label>Code<input maxlength="12" @bind="hostelCode" /></label>
+                <label>Name<input maxlength="80" @bind="hostelName" /></label>
+                <label>Warden<select @bind="warden">
+                    <option value="">Unassigned</option>
+                    @foreach (var choice in overview.Wardens) { <option value="@choice.Id">@choice.Name</option> }
+                </select></label>
+                <label>Residence type<select @bind="residenceType"><option>General</option><option>Men</option><option>Women</option></select></label>
+                <label>Hostel policy<textarea maxlength="1600" @bind="policy"></textarea></label>
+                <button class="primary" disabled="@busy" @onclick="SaveHostel">@(editHostelId.HasValue ? "Save hostel" : "Add hostel")</button>
+                @if (editHostelId.HasValue) { <button @onclick="ResetHostel">Cancel editing</button> }
+            </section>
+            <section class="panel stack">
+                <h2>Add room</h2>
+                <label>Hostel<select @bind="newRoomHostel">
+                    <option value="@Guid.Empty">Choose a hostel</option>
+                    @foreach (var hostel in overview.Hostels) { <option value="@hostel.Id">@hostel.Name</option> }
+                </select></label>
+                <label>Room number<input maxlength="24" @bind="number" /></label>
+                <label>Bed capacity<input type="number" min="1" max="30" @bind="capacity" /></label>
+                <label>Building<input maxlength="80" @bind="building" /></label>
+                <label>Floor<input maxlength="24" @bind="floor" /></label>
+                <label>Room type<input maxlength="40" @bind="roomType" /></label>
+                <button class="primary" disabled="@busy" @onclick="AddRoom">Add room</button>
+            </section>
+            <section class="panel stack">
+                <h2>Add warden account</h2>
+                <label>Name<input @bind="wardenName" /></label>
+                <label>Email<input type="email" @bind="wardenEmail" /></label>
+                <label>Initial password<input type="password" autocomplete="new-password" @bind="wardenPassword" /></label>
+                <button class="primary" disabled="@busy" @onclick="AddWarden">Add warden</button>
+            </section>
+        </div>
+    }
+}
+
+@code {
+    private ResidenceOverview? overview;
+    private string section = "Rooms", search = "", reason = "", title = "", body = "";
+    private string hostelCode = "", hostelName = "", number = "", wardenName = "", wardenEmail = "", wardenPassword = "";
+    private string? message, error;
+    private Guid? rejectId, audience, warden;
+    private Guid newRoomHostel;
+    private int capacity = 2;
+    private bool busy;
+    private Guid? transferId;
+    private Guid destination;
+    private string transferReason = "", inspection = "", editNumber = "";
+    private int editCapacity;
+    private string building = "", floor = "", roomType = "", editBuilding = "", editFloor = "", editRoomType = "";
+    private string residenceType = "General", policy = "";
+    private Guid? editHostelId;
+    private RoomView? selectedRoom;
+    private RoomLogView[] roomHistory = [];
+
+    private bool Admin => Api.Session?.Role is "Admin" or "SuperAdmin";
+    private bool Student => Api.Session?.Role == "Student";
+    private bool Manager => Api.Session?.Role is "Admin" or "SuperAdmin" or "Warden";
+    private bool HasRequest => overview?.Allocations.Any(row => row.Status is "Pending" or "Active") == true;
+    private string[] Tabs => Admin ? ["Rooms", "Hostels", "Allocations", "Announcements", "Management"] : ["Rooms", "Hostels", "Allocations", "Announcements"];
+
+    [Microsoft.AspNetCore.Components.Parameter]
+    public string InitialSection { get; set; } = "Rooms";
+
+    protected override Task OnInitializedAsync()
+    {
+        section = Tabs.Contains(InitialSection) ? InitialSection : "Rooms";
+        return Reload();
+    }
+
+    private async Task OpenRoom(RoomView room)
+    {
+        selectedRoom = room;
+        editNumber = room.Number;
+        editCapacity = room.Capacity;
+        (editBuilding, editFloor, editRoomType) = (room.Building, room.Floor, room.RoomType);
+        inspection = "";
+        await Run(roomId: room.Id);
+    }
+
+    private Task CheckIn(Guid id) => Run(HttpMethod.Post, $"operations/allocations/{id}/check-in", confirmation: "Check-in recorded.");
+
+    private void BeginTransfer(Guid id)
+    {
+        transferId = id;
+        destination = Guid.Empty;
+        transferReason = "";
+    }
+
+    private async Task Transfer(Guid id)
+    {
+        if (await Run(HttpMethod.Post, $"operations/allocations/{id}/transfer",
+                new RoomMovement(destination, transferReason), "Room transferred."))
+            transferId = null;
+    }
+
+    private async Task SaveRoom()
+    {
+        if (selectedRoom is not { } room) return;
+        if (await Run(HttpMethod.Put, $"rooms/{room.Id}", new RoomUpdate(editNumber, editCapacity, editBuilding, editFloor, editRoomType), "Room updated.", room.Id))
+            selectedRoom = overview?.Rooms.FirstOrDefault(row => row.Id == room.Id);
+    }
+
+    private async Task RecordInspection()
+    {
+        if (selectedRoom is not { } room) return;
+        if (await Run(HttpMethod.Post, $"operations/rooms/{room.Id}/inspections",
+                new TextInput(inspection), "Inspection recorded.", room.Id))
+            inspection = "";
+    }
+
+    private Task Reload() => Run();
+    private Task Request(Guid id) => Run(HttpMethod.Post, "requests", new AllocationForm(id), "Allocation request submitted.");
+    private async Task Decide(Guid id, string status)
+    {
+        if (await Run(HttpMethod.Put, $"requests/{id}", new DecisionForm(status, status == "Rejected" ? reason : null), "Allocation updated."))
+        {
+            rejectId = null;
+            reason = "";
+        }
+    }
+
+    private async Task Publish()
+    {
+        if (await Run(HttpMethod.Post, "announcements", new BulletinForm(audience, title, body), "Announcement published."))
+            title = body = "";
+    }
+
+    private void EditHostel(Hostel hostel)
+    {
+        editHostelId = hostel.Id;
+        (hostelCode, hostelName, warden, residenceType, policy) =
+            (hostel.Code, hostel.Name, hostel.WardenId, hostel.ResidenceType, hostel.Policy);
+        section = "Management";
+    }
+
+    private void ResetHostel()
+    {
+        editHostelId = warden = null;
+        hostelCode = hostelName = policy = "";
+        residenceType = "General";
+    }
+
+    private async Task SaveHostel()
+    {
+        var input = new HostelForm(hostelCode, hostelName, warden, residenceType, policy);
+        var saved = editHostelId is Guid id
+            ? await Run(HttpMethod.Put, $"hostels/{id}", input, "Hostel updated.")
+            : await Run(HttpMethod.Post, "hostels", input, "Hostel added.");
+        if (saved) ResetHostel();
+    }
+    private Task AddRoom() => Run(HttpMethod.Post, "rooms", new RoomForm(newRoomHostel, number, capacity, building, floor, roomType), "Room added.");
+    private async Task AddWarden()
+    {
+        if (await Run(HttpMethod.Post, "api/users/wardens", new Credentials(wardenEmail, wardenPassword, wardenName), "Warden account created."))
+            wardenPassword = "";
+    }
+
+    private async Task<bool> Run(HttpMethod? method = null, string route = "", object? payload = null, string? confirmation = null, Guid? roomId = null)
+    {
+        if (busy) return false;
+        busy = true;
+        error = message = null;
+        try
+        {
+            if (method is not null)
+                await Api.Send<object>(method, route.StartsWith("api/", StringComparison.Ordinal) ? route : "api/residence/" + route, payload);
+            overview = await Api.Get<ResidenceOverview>("api/residence/");
+            if (roomId is Guid currentRoom)
+                roomHistory = await Api.Get<RoomLogView[]>($"api/residence/operations/rooms/{currentRoom}/history");
+            message = confirmation;
+            return true;
+        }
+        catch (HttpRequestException exception)
+        {
+            error = exception.Message;
+            return false;
+        }
+        finally { busy = false; }
+    }
+}

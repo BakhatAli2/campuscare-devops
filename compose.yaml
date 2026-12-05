@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: campuscare
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: campuscare
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [campuscare-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campuscare -d campuscare"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Jwt__Key: ${JWT_KEY:?Set JWT_KEY in .env}
+      ConnectionStrings__Campus: "Host=postgres;Database=campuscare;Username=campuscare;Password=${POSTGRES_PASSWORD}"
+      Ai__ApiKey: ${AI_API_KEY:-}
+    ports: ["127.0.0.1:5080:8080"]
+volumes:
+  campuscare-data:

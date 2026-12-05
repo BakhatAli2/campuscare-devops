@@ -1,0 +1,138 @@
+@namespace CampusCare.Shared
+@inject ApiClient Api
+
+@if (Role is "Student" or "Warden")
+{
+    <section class="role-hero">
+        <div>
+            <span class="role-kicker">@(Role == "Student" ? "Student portal" : "Warden portal")</span>
+            <h1>@(Role == "Student" ? $"Welcome, {Api.Session?.Name}" : "Hostel operations")</h1>
+            <p>@(Role == "Student"
+                ? profile?.Hostel is { } hostel ? $"{hostel} · Room {profile.Room}" : "Accommodation, fees and maintenance"
+                : roster is not null ? string.Join(" · ", roster.Hostels.Select(hostel => hostel.Name)) : "Assigned residences")</p>
+        </div>
+        <button disabled="@loading" @onclick="Load">Refresh overview</button>
+    </section>
+    @if (loading) { <p class="role-notice" role="status">Loading your overview…</p> }
+    @if (error is not null) { <p class="error" role="alert">@error</p> }
+}
+@if (Role == "Student")
+{
+    <div class="metrics role-metrics">
+        <article class="metric"><span>Room</span><strong>@(profile?.Room ?? (profile is null ? "—" : "Unassigned"))</strong></article>
+        <article class="metric"><span>Open requests</span><strong>@Tickets.Count(ticket => ticket.Status != "Resolved")</strong></article>
+        <article class="metric"><span>Outstanding fees</span><strong>@(fees is null ? "—" : $"PKR {fees.Invoices.Sum(invoice => invoice.Outstanding):N0}")</strong></article>
+        <article class="metric"><span>Invoices</span><strong>@(fees?.Invoices.Length.ToString() ?? "—")</strong></article>
+    </div>
+    <div class="role-shortcuts" aria-label="Student actions">
+        <button @onclick='() => Navigate.InvokeAsync("residents")'>My account</button>
+        <button @onclick='() => Navigate.InvokeAsync("residence")'>Find a room</button>
+        <button @onclick='() => Navigate.InvokeAsync("finance")'>View fees</button>
+        <button class="primary" @onclick='() => Navigate.InvokeAsync("new")'>Report an issue</button>
+    </div>
+}
+else if (Role == "Warden")
+{
+    <div class="metrics role-metrics">
+        <article class="metric"><span>Occupied beds</span><strong>@(roster?.Rooms.Sum(room => room.Occupied).ToString() ?? "—")</strong></article>
+        <article class="metric"><span>Available beds</span><strong>@(roster?.Rooms.Sum(room => room.Capacity - room.Occupied).ToString() ?? "—")</strong></article>
+        <article class="metric"><span>Pending allocations</span><strong>@(roster?.Allocations.Count(row => row.Status == "Pending").ToString() ?? "—")</strong></article>
+        <article class="metric"><span>Pending visitor and leave requests</span><strong>@(passes?.Count(row => row.Status == "Pending").ToString() ?? "—")</strong></article>
+    </div>
+    <div class="role-shortcuts" aria-label="Warden actions">
+        <button class="primary" @onclick='() => Navigate.InvokeAsync("allocations")'>Review allocations</button>
+        <button @onclick='() => Navigate.InvokeAsync("residents")'>Resident directory</button>
+        <button @onclick='() => Navigate.InvokeAsync("passes")'>Review visitors &amp; leave</button>
+        <button @onclick='() => Navigate.InvokeAsync("announcements")'>Publish announcement</button>
+    </div>
+    <div class="columns">
+        <section class="panel">
+            <h2>Hostel occupancy</h2>
+            @if (roster?.Hostels.Length == 0) { <p>No hostel has been assigned to this account.</p> }
+            @if (roster is not null)
+            {
+                @foreach (var hostel in roster.Hostels)
+                {
+                    var rooms = roster.Rooms.Where(room => room.HostelId == hostel.Id);
+                    var capacity = rooms.Sum(room => room.Capacity);
+                    var occupied = rooms.Sum(room => room.Occupied);
+                    <div class="occupancy-row">
+                        <span>@hostel.Name</span><strong>@occupied / @capacity beds</strong>
+                        <progress aria-label="@hostel.Name" value="@occupied" max="@Math.Max(1, capacity)"></progress>
+                    </div>
+                }
+            }
+        </section>
+        <section class="panel">
+            <h2>Requests awaiting review</h2>
+            @if (roster is not null && !roster.Allocations.Any(row => row.Status == "Pending") && passes is not null && !passes.Any(row => row.Status == "Pending"))
+            {
+                <p>No pending requests.</p>
+            }
+            @foreach (var row in roster?.Allocations.Where(row => row.Status == "Pending").Take(3) ?? [])
+            {
+                <div class="event"><span><strong>@row.Student</strong><small>Bed request · @row.Room</small></span></div>
+            }
+            @foreach (var row in passes?.Where(row => row.Status == "Pending").Take(3) ?? [])
+            {
+                <div class="event"><span><strong>@row.Name</strong><small>@row.Kind · @row.Start.ToString("dd MMM yyyy")</small></span></div>
+            }
+        </section>
+    </div>
+}
+else if (Role == "Staff")
+{
+    <section class="role-hero">
+        <div><span class="role-kicker">Maintenance staff</span><h1>Work orders</h1><p>Track repairs and submit completed work for verification.</p></div>
+        <button @onclick="RefreshTickets">Refresh queue</button>
+    </section>
+    <div class="metrics role-metrics">
+        @foreach (var status in new[] { "Assigned", "In progress", "Awaiting verification", "Resolved" })
+        {
+            <button class="metric role-metric-filter" @onclick="() => FilterTickets.InvokeAsync(status)">
+                <span>@status</span><strong>@Tickets.Count(ticket => ticket.Status == status)</strong>
+            </button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Role { get; set; } = "";
+    [Parameter] public Ticket[] Tickets { get; set; } = [];
+    [Parameter] public EventCallback<string> Navigate { get; set; }
+    [Parameter] public EventCallback<string> FilterTickets { get; set; }
+    [Parameter] public EventCallback RefreshTickets { get; set; }
+    private ResidentView? profile;
+    private FinanceOverview? fees;
+    private ResidenceOverview? roster;
+    private PassView[]? passes;
+    private bool loading;
+    private string? error;
+
+    protected override Task OnInitializedAsync() => Role == "Staff" ? Task.CompletedTask : Load();
+
+    private async Task Load()
+    {
+        if (loading) return;
+        loading = true;
+        error = null;
+        try
+        {
+            if (Role == "Student")
+            {
+                profile = (await Api.Get<ResidentView[]>("api/residence/operations/residents"))?.FirstOrDefault();
+                fees = await Api.Get<FinanceOverview>("api/finance/");
+            }
+            else
+            {
+                roster = await Api.Get<ResidenceOverview>("api/residence/");
+                passes = await Api.Get<PassView[]>("api/residence/operations/passes");
+            }
+        }
+        catch (HttpRequestException)
+        {
+            error = "Some overview data could not be loaded. Try Refresh overview.";
+        }
+        finally { loading = false; }
+    }
+}

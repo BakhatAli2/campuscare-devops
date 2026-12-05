@@ -1,0 +1,325 @@
+@namespace CampusCare.Shared
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject IServiceProvider Services
+
+@if (Api.Session is null)
+{
+    <main class="auth">
+    <section class="intro">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">C</span><span>CampusCare<small>Air University Islamabad</small></span></div>
+        <h1>Hostel services</h1>
+        <p>Manage accommodation, maintenance requests and hostel fees.</p>
+    </section>
+    <div class="auth-form"><section class="login"><h2>@(recovery ? "Reset your password" : register ? "Create student account" : "Sign in to CampusCare")</h2>
+        @if (recovery)
+        {
+            @if (!enterResetCode)
+            {
+                <label>Registered email<input type="email" autocomplete="email" @bind="email" @bind:event="oninput"></label>
+                <button class="primary" disabled="@busy" @onclick="RequestReset">Send reset code</button>
+                <button class="text" @onclick="() => enterResetCode = true">I already have a code</button>
+            }
+            else
+            {
+                <label>Reset code<input autocomplete="off" @bind="resetCode" @bind:event="oninput"></label>
+                <label>New password<input type="password" autocomplete="new-password" @bind="password" @bind:event="oninput"></label>
+                <label>Confirm new password<input type="password" autocomplete="new-password" @bind="confirmPassword" @bind:event="oninput"></label>
+                <button class="primary" disabled="@busy" @onclick="ResetPassword">Save new password</button>
+            }
+            <button class="text" disabled="@busy" @onclick="ToggleRecovery">Back to sign in</button>
+        }
+        else
+        {
+        @if (register) { <label>Name<input autocomplete="name" @bind="name" @bind:event="oninput"></label> }
+        <label>Email<input type="email" autocomplete="username" placeholder="name@example.com" @bind="email" @bind:event="oninput"></label>
+        <label>Password<input type="password" autocomplete="current-password" @bind="password" @bind:event="oninput"></label>
+        <button class="primary" disabled="@busy" @onclick="Login">@(register ? "Create account" : "Sign in")</button>
+        <button class="text" @onclick="() => register = !register">@(register ? "Back to sign in" : "Create student account")</button>
+            @if (!register) { <button class="text" disabled="@busy" @onclick="ToggleRecovery">Forgot password?</button> }
+        }
+        @if (message.Length > 0) { <p class="success" role="status">@message</p> }
+        @if (error.Length > 0) { <p class="error" role="alert">@error</p> }
+    </section></div></main>
+}
+else
+{
+    <div class="layout @(dark ? "dark" : "")">
+      <aside class="sidebar @(navigationOpen ? "nav-open" : "")">
+        <div class="sidebar-head">
+            <div class="brand"><span class="brand-mark" aria-hidden="true">C</span><span>CampusCare<small>Residence management</small></span></div>
+            <button class="nav-toggle" aria-expanded="@(navigationOpen ? "true" : "false")" aria-controls="workspace-nav" @onclick="() => navigationOpen = !navigationOpen">
+                @(navigationOpen ? "Close menu" : "Menu")
+            </button>
+        </div>
+        <nav id="workspace-nav" aria-label="Workspace">
+        @if (Role is not ("Finance" or "SuperAdmin")) { <button class="@(view == "overview" ? "active" : "")" @onclick="ShowOverview"><span class="nav-icon" aria-hidden="true">▦</span>@(Role == "Admin" ? "Executive dashboard" : Role == "Warden" ? "Warden overview" : Title)</button> }
+        @if (Role is "Admin" or "Warden" or "Student") { <button class="@(view == "residence" ? "active" : "")" @onclick='() => SelectView("residence")'><span class="nav-icon" aria-hidden="true">▤</span>Residence portal</button> }
+        @if (Role == "Admin")
+        {
+            <button class="@(view == "maintenance" ? "active" : "")" @onclick='() => OpenMaintenance("")'><span class="nav-icon" aria-hidden="true">⚒</span>Maintenance</button>
+            <button class="@(view == "announcements" ? "active" : "")" @onclick='() => SelectView("announcements")'><span class="nav-icon" aria-hidden="true">◈</span>Announcements</button>
+        }
+        @if (Role == "Warden")
+        {
+            <button class="@(view == "allocations" ? "active" : "")" @onclick='() => SelectView("allocations")'><span class="nav-icon" aria-hidden="true">▤</span>Allocations</button>
+        }
+        @if (Role == "Student") { <button class="@(view == "new" ? "active" : "")" @onclick='() => SelectView("new")'><span class="nav-icon" aria-hidden="true">＋</span>Report an issue</button> }
+        @if (Role is "Admin" or "Warden" or "Student")
+        {
+            <button class="@(view == "residents" ? "active" : "")" @onclick='() => SelectView("residents")'><span class="nav-icon" aria-hidden="true">▤</span>@(Role == "Student" ? "My profile" : "Residents")</button>
+            <button class="@(view == "passes" ? "active" : "")" @onclick='() => SelectView("passes")'><span class="nav-icon" aria-hidden="true">◈</span>Visitors &amp; leave</button>
+        }
+        @if (Role is "Student" or "Admin" or "Finance" or "SuperAdmin")
+        {
+            <button class="@(view == "finance" ? "active" : "")" @onclick='() => SelectView("finance")'><span class="nav-icon" aria-hidden="true">▤</span>@(Role == "Student" ? "My fees" : "Finance")</button>
+        }
+        <button class="@(view == "notifications" ? "active" : "")" @onclick='() => SelectView("notifications")'><span class="nav-icon" aria-hidden="true">◉</span>Notifications (@notices.Count(n => !n.Read))</button>
+        <button class="@(view == "assistant" ? "active" : "")" @onclick='() => SelectView("assistant")'><span class="nav-icon" aria-hidden="true">✦</span>Hostel assistant</button>
+        @if (Role == "Admin") { <button class="@(view == "settings" ? "active" : "")" @onclick='() => SelectView("settings")'><span class="nav-icon" aria-hidden="true">⚙</span>Management</button> }
+        </nav>
+        <div class="identity">
+            <div class="user-details"><span class="avatar" aria-hidden="true">@UserInitial</span>
+                <div><b>@Api.Session.Name</b><small>@RoleLabel</small></div>
+            </div>
+            <button @onclick="SignOut">Sign out</button>
+        </div>
+      </aside>
+      <main class="workspace">
+        <header class="top">
+            <span class="page-context">@PageLabel</span>
+            @if (Role == "Admin")
+            {
+                <form class="top-search" @onsubmit="SearchRequests" @onsubmit:preventDefault>
+                    <input aria-label="Search maintenance requests" placeholder="Search maintenance requests…" @bind="topSearch" />
+                    <button type="submit">Search</button>
+                </form>
+            }
+            <div class="top-actions">
+                <button aria-label="Toggle dark theme" aria-pressed="@(dark ? "true" : "false")" @onclick="() => dark = !dark">@(dark ? "Light" : "Dark")</button>
+                <button @onclick='() => SelectView("notifications")'>Notifications @notices.Count(n => !n.Read)</button>
+
+            </div>
+        </header>
+        @if (!string.IsNullOrEmpty(error)) { <p class="error" role="alert">@error</p> }
+        @if (!string.IsNullOrEmpty(message)) { <p class="success" role="status">@message</p> }
+        @if (view == "finance") { <FinancePortal /> }
+        @if (view is "residents" or "passes") { <HostelOperationsPortal @key="view" Passes='@(view == "passes")' /> }
+        @if (view is "residence" or "announcements" or "allocations")
+        {
+            <ResidencePortal @key="view" InitialSection="@(view == "announcements" ? "Announcements" : view == "allocations" ? "Allocations" : "Rooms")" />
+        }
+        @if (view == "overview" && Role == "Admin")
+        {
+            var metrics = AdminMetrics;
+            <section class="executive-heading campus-hero">
+                <div>
+                    <p class="hero-date">@DateTime.Now.ToString("dddd, dd MMMM yyyy")</p>
+                    <h1>Executive dashboard</h1>
+                    <p>Welcome back, @Api.Session.Name</p>
+                </div>
+                <div class="hero-actions">
+                    <button @onclick="Refresh">Refresh</button>
+                    <button class="primary" @onclick='() => SelectView("residence")'>Manage residences</button>
+                </div>
+            </section>
+            <section class="metrics admin-metrics" aria-label="Campus statistics">
+                @foreach (var metric in metrics.Take(8))
+                {
+                    <button class="metric campus-metric" @onclick="() => OpenMetric(metric.Page)">
+                        <span class="metric-symbol" aria-hidden="true">@metric.Icon</span>
+                        <span>@metric.Label<strong>@metric.Value</strong></span>
+                    </button>
+                }
+            </section>
+            <details class="more-metrics">
+                <summary>More campus statistics</summary>
+                <div class="metrics admin-metrics">
+                    @foreach (var metric in metrics.Skip(8))
+                    {
+                        <button class="metric campus-metric" @onclick="() => OpenMetric(metric.Page)">
+                            <span class="metric-symbol" aria-hidden="true">@metric.Icon</span>
+                            <span>@metric.Label<strong>@metric.Value</strong></span>
+                        </button>
+                    }
+                </div>
+            </details>
+            <div class="admin-grid">
+                <section class="panel"><h2>Occupancy by hostel</h2>
+                    @if (residence is null) { <p>Residence data is unavailable.</p> }
+                    else if (residence.Hostels.Length == 0) { <p>No hostels configured.</p> }
+                    else
+                    {
+                        @foreach (var hostel in residence.Hostels)
+                        {
+                            var rooms = residence.Rooms.Where(room => room.HostelId == hostel.Id);
+                            var capacity = rooms.Sum(room => room.Capacity);
+                            var occupied = rooms.Sum(room => room.Occupied);
+                            <div class="occupancy-row">
+                                <span>@hostel.Name</span><strong>@occupied / @capacity beds</strong>
+                                <progress aria-label="@hostel.Name" value="@occupied" max="@Math.Max(1, capacity)"></progress>
+                            </div>
+                        }
+                    }
+                </section>
+                <section class="panel"><h2>Maintenance status</h2>
+                    <div class="status-overview">
+                        <div class="status-ring" style="@StatusRingStyle"><strong>@tickets.Length</strong><small>Total requests</small></div>
+                        <div class="status-list">
+                        @foreach (var status in Statuses)
+                        {
+                            <button style="@($"--status-color:{StatusColor(status)}")" @onclick="() => OpenMaintenance(status)"><span>@status</span><b>@tickets.Count(item => item.Status == status)</b></button>
+                        }
+                        </div>
+                    </div>
+                </section>
+                <section class="panel"><h2>Verified fee collections</h2>
+                    <p class="chart-caption">Last six months · PKR · UTC</p>
+                    @if (finance is null) { <p>Finance data is unavailable.</p> }
+                    else
+                    {
+                        var collection = CollectionTrend;
+                        var maximum = Math.Max(1m, collection.Max(item => item.Amount));
+                        <div class="collection-chart" role="list" aria-label="Monthly verified fee collections">
+                            @foreach (var item in collection)
+                            {
+                                <div role="listitem" class="collection-column">
+                                    <small>@item.Amount.ToString("N0")</small>
+                                    <div class="collection-track"><span style="@($"height:{(item.Amount / maximum * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}%")"></span></div>
+                                    <b>@item.Month</b>
+                                </div>
+                            }
+                        </div>
+                    }
+                </section>
+            </div>
+            <div class="columns admin-lower">
+                <section class="panel"><h2>Latest announcements</h2>
+                    @if (residence?.Announcements.Length is null or 0) { <p>No announcements to display.</p> }
+                    else
+                    {
+                        @foreach (var item in residence.Announcements.OrderByDescending(item => item.Published).Take(3))
+                        {
+                            <article class="bulletin"><small>@item.Published.ToLocalTime().ToString("dd MMM yyyy")</small><h3>@item.Title</h3></article>
+                        }
+                    }
+                    <button class="link" @onclick='() => SelectView("announcements")'>Open announcements →</button>
+                </section>
+                <section class="panel"><h2>Recent maintenance activity</h2>
+                    @if (tickets.Length == 0) { <p>No maintenance activity yet.</p> }
+                    @foreach (var item in tickets.Where(ticket => ticket.History.Count > 0).Select(ticket => (Ticket: ticket, Entry: ticket.History.MaxBy(entry => entry.At)!)).OrderByDescending(item => item.Entry.At).Take(5))
+                    {
+                        <div class="event"><i></i><div><button class="link" @onclick="() => Open(item.Ticket)">@item.Ticket.Description</button>
+                            <small>Room @item.Ticket.Room · @item.Entry.At.ToLocalTime().ToString("dd MMM, HH:mm")</small></div><span class="pill">@item.Entry.Status</span></div>
+                    }
+                </section>
+                <section class="panel"><h2>Quick actions</h2>
+                    <div class="quick-actions">
+                        <button @onclick='() => SelectView("residence")'>Manage rooms</button>
+                        <button @onclick='() => OpenMaintenance("Pending")'>Review pending requests</button>
+                        <button @onclick='() => SelectView("announcements")'>Publish announcement</button>
+                        <button @onclick='() => SelectView("settings")'>Manage technicians</button>
+                    </div>
+                    <p class="live">● @(hub?.State == HubConnectionState.Connected ? "Live updates connected" : "Live updates disconnected")</p>
+                </section>
+            </div>
+        }
+        @if (view == "overview" && Role is ("Student" or "Staff" or "Warden"))
+        {
+            <RoleHome Role="@Role" Tickets="@tickets" Navigate="SelectView" FilterTickets="SetRoleFilter" RefreshTickets="Refresh" />
+        }
+        @if ((view == "overview" && Role is "Student" or "Staff") || view == "maintenance")
+        {
+            @if (view == "maintenance")
+            {
+                <div class="heading"><h1>Maintenance requests</h1><button @onclick="Refresh">Refresh</button></div>
+            }
+            @if (offline) { <p class="panel">Showing your last saved requests. Reconnect to make changes.</p> }
+            <section class="panel queue"><div class="heading compact"><h2>@(Role == "Staff" ? "Assigned work" : Role == "Student" ? "My complaints" : "Complaint queue")</h2>
+            <div class="filters"><input aria-label="Search complaints" placeholder="Search complaints" @bind="search" @bind:event="oninput">
+              <select aria-label="Filter by status" @bind="filter"><option value="">All statuses</option>@foreach (var x in Statuses) { <option>@x</option> }</select>
+              <select aria-label="Filter by category" @bind="categoryFilter"><option value="">All categories</option>@foreach (var x in categories) { <option>@x</option> }</select>
+              @if (Role == "Admin") { <input aria-label="Created from" type="date" @bind="since"> }
+            </div></div>
+            <div class="scroll"><table><thead><tr><th>Request / Category</th><th>Location</th><th>Priority</th><th>Status</th><th>Assignee</th></tr></thead><tbody>
+            @foreach (var item in Filtered)
+            {
+                <tr><td><button class="link" @onclick="() => Open(item)">@item.Description</button><small>@Code(item) · @item.Category</small></td>
+                  <td>@item.Room</td><td><span class="pill @item.Priority.ToLowerInvariant()">@item.Priority</span></td><td><span class="pill @(item.Status == "Resolved" ? "status-positive" : item.Status == "Pending" ? "status-pending" : "status-active")">@item.Status</span></td><td>@(item.Assignee ?? "Unassigned")</td></tr>
+            }
+            @if (!Filtered.Any()) { <tr><td colspan="5">No complaints match these filters.</td></tr> }
+            </tbody></table></div></section>
+        }
+        @if (view == "detail" && selected is { } ticket)
+        {
+            <button @onclick='() => SelectView(Role == "Admin" ? "maintenance" : "overview")'>← Back to requests</button>
+            <div class="heading"><div><p class="eyebrow">@Code(ticket) · @ticket.Category</p><h1>@ticket.Description</h1><p>Room @ticket.Room · @(ticket.Assignee ?? "Unassigned")</p></div><span class="pill">@ticket.Status</span></div>
+            <div class="columns">
+            <section class="panel"><h2>Status history</h2>
+                @foreach (var entry in ticket.History) { <div class="event"><i></i><div><b>@entry.Status</b><small>@entry.At.ToLocalTime().ToString("dd MMM, HH:mm") · @entry.Notes</small></div></div> }
+            </section>
+            <section class="panel stack"><h2>Request actions</h2>
+                @if (ticket.Suggestion is not null && Role == "Admin") { <p><b>AI suggestion</b><br>@ticket.Suggestion</p> }
+                @if (Role == "Admin" && ticket.Status is ("Pending" or "Assigned"))
+                {
+                    <label>Technician<select aria-label="Technician" @bind="staffId"><option value="@Guid.Empty">Choose technician</option>@foreach (var staff in staffChoices) { <option value="@staff.Id">@staff.Name</option> }</select></label>
+                    <label>Priority<select aria-label="Priority" @bind="priority"><option>Low</option><option>Medium</option><option>High</option><option>Urgent</option></select></label>
+                    <button class="primary" disabled="@busy" @onclick="Assign">Assign request</button>
+                }
+                @if (Role == "Staff" && ticket.Status == "Assigned") { <button class="primary" disabled="@busy" @onclick='() => Update("In progress", "Repair started.")'>Start repair</button> }
+                @if (!offline && ((Role == "Staff" && ticket.Status == "In progress") || (Role == "Admin" && ticket.Status == "Awaiting verification")))
+                {
+                    <label>Repair notes<textarea @bind="notes" @bind:event="oninput"></textarea></label>
+                    @if (Role == "Staff") { <button class="primary" disabled="@busy" @onclick='() => Update("Awaiting verification", notes)'>Send for verification</button> }
+                    else { <button class="primary" disabled="@busy" @onclick='() => Update("Resolved", notes)'>Verify and close</button><button disabled="@busy" @onclick='() => Update("In progress", notes)'>Request rework</button> }
+                }
+                @if (Role == "Student" && ticket.Status == "Resolved")
+                {
+                    @if (ticket.Rating is int score) { <p>Your rating: @score / 5</p> }
+                    else if (!offline) { <label>Rating<select aria-label="Rating" @bind="rating">@for (int i=1;i<=5;i++) { <option value="@i">@i / 5</option> }</select></label><label>Comment<textarea @bind="notes" @bind:event="oninput"></textarea></label><button class="primary" disabled="@busy" @onclick="Rate">Submit feedback</button> }
+                }
+            </section></div>
+        }
+        @if (view == "new")
+        {
+            <h1>Report an issue</h1>
+            <section class="panel stack narrow"><label>Room number<input placeholder="B-214" maxlength="40" @bind="room" @bind:event="oninput"></label>
+            <label>Category<select aria-label="Category" @bind="category"><option value="">Choose category</option>@foreach (var x in categories) { <option>@x</option> }</select></label>
+            <label>Description<textarea maxlength="1200" @bind="description" @bind:event="oninput"></textarea></label><button class="primary" disabled="@(busy || offline)" @onclick="Create">Submit request</button></section>
+        }
+        @if (view == "notifications")
+        {
+            <h1>Notifications</h1><section class="panel">
+            @if (notices.Length == 0) { <p>No notifications yet.</p> }
+            @foreach (var item in notices)
+            { <div class="notification"><span>@item.Text</span>@if (!item.Read) { <button disabled="@busy" @onclick="() => MarkRead(item.Id)">Mark read</button> }</div> }
+            </section>
+        }
+        @if (view == "assistant")
+        {
+            <h1>Hostel assistant</h1><section class="panel stack narrow"><label>Ask about hostel maintenance or rules<textarea maxlength="500" @bind="question" @bind:event="oninput"></textarea></label>
+            <button class="primary" disabled="@(busy || offline)" @onclick="Ask">Ask assistant</button>
+            @if (!string.IsNullOrEmpty(answer)) { <p class="answer">@answer</p> }</section>
+        }
+        @if (view == "settings" && Role == "Admin")
+        {
+            <h1>Management</h1><div class="columns">
+              <section class="panel stack"><h2>New category</h2><label>Category<input maxlength="60" @bind="newCategory" @bind:event="oninput"></label><button class="primary" disabled="@busy" @onclick="AddCategory">Add category</button></section>
+              <section class="panel stack"><h2>Hostel guidance</h2><label>Document text<textarea maxlength="6000" @bind="knowledge" @bind:event="oninput"></textarea></label><button class="primary" disabled="@busy" @onclick="AddKnowledge">Save guidance</button></section>
+              <section class="panel stack"><h2>Technician account</h2><label>Name<input @bind="staffName" @bind:event="oninput"></label><label>Email<input type="email" @bind="staffEmail" @bind:event="oninput"></label><label>Temporary password<input type="password" @bind="staffPassword" @bind:event="oninput"></label><button class="primary" disabled="@busy" @onclick="AddStaff">Create staff account</button></section>
+              @if (Api.Session.Role == "SuperAdmin")
+              {
+                  <section class="panel stack">
+                      <h2>Administrator or finance account</h2>
+                      <label>Role<select @bind="accountRole"><option value="Admin">Administrator</option><option value="Finance">Finance Officer</option></select></label>
+                      <label>Name<input @bind="accountName" /></label>
+                      <label>Email<input type="email" @bind="accountEmail" /></label>
+                      <label>Temporary password<input type="password" @bind="accountPassword" /></label>
+                      <button class="primary" disabled="@busy" @onclick="AddPrivilegedAccount">Create account</button>
+                  </section>
+              }
+            </div>
+        }
+      </main>
+    </div>
+}

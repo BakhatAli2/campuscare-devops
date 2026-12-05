@@ -1,0 +1,243 @@
+@namespace CampusCare.Shared
+@inject ApiClient Api
+
+<div class="heading">
+    <div><h1>@(Passes ? "Visitors & leave" : Student ? "My resident profile" : "Resident directory")</h1></div>
+    <button disabled="@busy" @onclick="Reload">Refresh</button>
+</div>
+@if (error is not null) { <p class="error" role="alert">@error</p> }
+@if (message is not null) { <p class="success" role="status">@message</p> }
+@if (Passes)
+{
+    @if (Student)
+    {
+        <section class="panel stack narrow">
+            <h2>Submit a request</h2>
+            <label>Request type<select @bind="kind"><option>Visitor</option><option>Leave</option></select></label>
+            <label>@(kind == "Visitor" ? "Visitor name and purpose" : "Reason for leave")<textarea maxlength="300" @bind="details"></textarea></label>
+            <label>@(kind == "Visitor" ? "Visitor phone" : "Emergency phone")<input type="tel" maxlength="30" @bind="contact" /></label>
+            <label>@(kind == "Visitor" ? "Visit date" : "First day")<input type="date" @bind="start" /></label>
+            @if (kind == "Leave") { <label>Last day<input type="date" @bind="end" /></label> }
+            <button class="primary" disabled="@busy" @onclick="SubmitPass">Submit request</button>
+        </section>
+    }
+    <section class="panel">
+        <div class="heading compact">
+            <h2>Request history</h2>
+            <select aria-label="Request type" @bind="kindFilter"><option value="">All request types</option><option>Visitor</option><option>Leave</option></select>
+        </div>
+        @if (passRows.Length == 0) { <p>No visitor or leave requests.</p> }
+        @foreach (var row in passRows.Where(row => kindFilter.Length == 0 || row.Kind == kindFilter))
+        {
+            <article class="bulletin">
+                <div class="heading compact">
+                    <h3>@row.Kind · @row.Name</h3><span class="pill">@row.Status</span>
+                </div>
+                <small>@row.Hostel · @row.Start.ToString("dd MMM yyyy") @((row.Start != row.End) ? "– " + row.End.ToString("dd MMM yyyy") : "")</small>
+                <p>@row.Details</p><p>Contact @row.Contact</p>
+                @if (row.Decision is not null) { <p>Decision: @row.Decision</p> }
+                @if (row.EntryAt is not null) { <p>Entry: @row.EntryAt.Value.ToLocalTime().ToString("dd MMM, HH:mm")</p> }
+                @if (row.ExitAt is not null) { <p>Exit: @row.ExitAt.Value.ToLocalTime().ToString("dd MMM, HH:mm")</p> }
+                @if (!Student)
+                {
+                    <div class="residence-actions">
+                        @if (row.Status == "Pending")
+                        {
+                            <button class="primary" disabled="@busy" @onclick='() => Decide(row.Id, "Approved")'>Approve</button>
+                            <button disabled="@busy" @onclick="() => BeginReject(row.Id)">Reject</button>
+                            @if (rejectId == row.Id)
+                            {
+                                <label>Reason<input maxlength="300" @bind="reason" /></label>
+                                <button disabled="@busy" @onclick='() => Decide(row.Id, "Rejected")'>Confirm rejection</button>
+                                <button @onclick="() => rejectId = null">Cancel</button>
+                            }
+                        }
+                        @if (row.Kind == "Visitor" && row.Status == "Approved" && row.Start == DateOnly.FromDateTime(DateTime.Today))
+                        {
+                            <button disabled="@busy" @onclick='() => Decide(row.Id, "Entered")'>Record entry</button>
+                        }
+                        @if (row.Kind == "Visitor" && row.Status == "Entered")
+                        {
+                            <button disabled="@busy" @onclick='() => Decide(row.Id, "Exited")'>Record exit</button>
+                        }
+                    </div>
+                }
+            </article>
+        }
+    </section>
+}
+else if (Student)
+{
+    @if (residents.FirstOrDefault() is { } student)
+    {
+        <div class="profile-grid">
+            <section class="panel profile-summary">
+                <div class="profile-heading">
+                    <span class="avatar" aria-hidden="true">@(student.Name.FirstOrDefault())</span>
+                    <div><h2>@student.Name</h2><span class="pill">Student</span></div>
+                </div>
+                <dl class="account-details">
+                    <div><dt>Login email</dt><dd>@student.Email</dd></div>
+                    <div><dt>Account ID</dt><dd>@student.Id</dd></div>
+                    <div><dt>Hostel</dt><dd>@(student.Hostel ?? "Unassigned")</dd></div>
+                    <div><dt>Room</dt><dd>@(student.Room ?? "Unassigned")</dd></div>
+                    <div><dt>Department</dt><dd>@(student.Profile?.Department ?? "Not provided")</dd></div>
+                    <div><dt>Semester</dt><dd>@(student.Profile?.Semester.ToString() ?? "Not provided")</dd></div>
+                    <div><dt>Phone</dt><dd>@(student.Profile?.Phone ?? "Not provided")</dd></div>
+                    <div><dt>Guardian</dt><dd>@(student.Profile?.Guardian ?? "Not provided")</dd></div>
+                    <div><dt>Emergency phone</dt><dd>@(student.Profile?.EmergencyPhone ?? "Not provided")</dd></div>
+                </dl>
+            </section>
+            <section class="panel stack">
+                <h2>Edit student details</h2>
+                <div class="profile-fields">
+                    <label>Department<input maxlength="80" @bind="department" /></label>
+                    <label>Semester<input type="number" min="1" max="16" @bind="semester" /></label>
+                    <label>Phone<input type="tel" maxlength="30" @bind="phone" /></label>
+                    <label>Guardian<input maxlength="80" @bind="guardian" /></label>
+                    <label>Emergency phone<input type="tel" maxlength="30" @bind="emergency" /></label>
+                </div>
+                <button class="primary" disabled="@busy" @onclick="SaveProfile">Save profile</button>
+            </section>
+        </div>
+    }
+}
+else
+{
+    @if (Admin)
+    {
+        <div class="columns">
+            <section class="panel stack">
+                <h2>Create student account</h2>
+                <label>Name<input @bind="accountName" /></label>
+                <label>Email<input type="email" @bind="accountEmail" /></label>
+                <label>Initial password<input type="password" autocomplete="new-password" @bind="accountPassword" /></label>
+                <button class="primary" disabled="@busy" @onclick="CreateStudent">Create account</button>
+            </section>
+            @if (editing is { } studentRecord)
+            {
+                <section class="panel stack">
+                    <h2>Edit @studentRecord.Name</h2>
+                    <label>Department<input maxlength="80" @bind="department" /></label>
+                    <label>Semester<input type="number" min="1" max="16" @bind="semester" /></label>
+                    <label>Phone<input type="tel" maxlength="30" @bind="phone" /></label>
+                    <label>Guardian<input maxlength="80" @bind="guardian" /></label>
+                    <label>Emergency phone<input type="tel" maxlength="30" @bind="emergency" /></label>
+                    <button class="primary" disabled="@busy" @onclick="SaveProfile">Save profile</button>
+                    <button @onclick="() => editing = null">Cancel</button>
+                </section>
+            }
+        </div>
+    }
+    <section class="panel">
+        <div class="heading compact">
+            <h2>Student records</h2>
+            <input aria-label="Search student records" placeholder="Search name, email, hostel or room" @bind="search" @bind:event="oninput" />
+        </div>
+        <div class="scroll"><table>
+            <thead><tr><th>Student</th><th>Accommodation</th><th>Academic details</th><th>Contacts</th>@if (Admin) { <th>Action</th> }</tr></thead>
+            <tbody>
+            @foreach (var student in residents.Where(row => $"{row.Name} {row.Email} {row.Hostel} {row.Room}".Contains(search, StringComparison.OrdinalIgnoreCase)))
+            {
+                <tr>
+                    <td><strong>@student.Name</strong><small>@student.Email</small></td>
+                    <td>@(student.Hostel ?? "Unallocated") <small>@student.Room</small></td>
+                    <td>@student.Profile?.Department
+                        @if (student.Profile is { } profile) { <small>Semester @profile.Semester</small> }
+                    </td>
+                    <td>@student.Profile?.Phone <small>@student.Profile?.Guardian @student.Profile?.EmergencyPhone</small></td>
+                    @if (Admin) { <td><button @onclick="() => EditStudent(student)">Edit profile</button></td> }
+                </tr>
+            }
+            </tbody>
+        </table></div>
+        @if (residents.Length == 0) { <p>No residents in this workspace.</p> }
+    </section>
+}
+
+@code {
+    [Parameter] public bool Passes { get; set; }
+    private bool Admin => Api.Session?.Role is "Admin" or "SuperAdmin";
+    private ResidentView? editing;
+    private string accountName = "", accountEmail = "", accountPassword = "";
+    private bool Student => Api.Session?.Role == "Student";
+    private bool busy;
+    private ResidentView[] residents = [];
+    private PassView[] passRows = [];
+    private string? message, error;
+    private string kind = "Visitor", kindFilter = "", details = "", contact = "", reason = "", search = "";
+    private string department = "", phone = "", guardian = "", emergency = "";
+    private int semester = 1;
+    private DateOnly start = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly end = DateOnly.FromDateTime(DateTime.Today);
+    private Guid? rejectId;
+
+    protected override Task OnInitializedAsync() => Reload();
+
+    private Task Reload() => Run();
+    private Task SaveProfile() => Run(HttpMethod.Put, Student ? "profile" : $"residents/{editing?.Id}/profile",
+        new ProfileForm(department, semester, phone, guardian, emergency), "Profile saved.");
+
+    private void EditStudent(ResidentView student)
+    {
+        editing = student;
+        if (student.Profile is { } profile)
+            (department, semester, phone, guardian, emergency) =
+                (profile.Department, profile.Semester, profile.Phone, profile.Guardian, profile.EmergencyPhone);
+        else
+            (department, semester, phone, guardian, emergency) = ("", 1, "", "", "");
+    }
+
+    private async Task CreateStudent()
+    {
+        if (await Run(HttpMethod.Post, "api/users/students", new Credentials(accountEmail, accountPassword, accountName), "Student account created."))
+            accountName = accountEmail = accountPassword = "";
+    }
+    private async Task SubmitPass()
+    {
+        if (await Run(HttpMethod.Post, "passes", new PassForm(kind, details, contact, start, kind == "Visitor" ? start : end), "Request submitted."))
+            details = contact = "";
+    }
+    private async Task Decide(Guid id, string action)
+    {
+        if (await Run(HttpMethod.Put, $"passes/{id}", new PassDecision(action, action == "Rejected" ? reason : null), "Request updated."))
+            rejectId = null;
+    }
+
+    private void BeginReject(Guid id)
+    {
+        rejectId = id;
+        reason = "";
+    }
+
+    private async Task<bool> Run(HttpMethod? method = null, string path = "", object? input = null, string? status = null)
+    {
+        if (busy) return false;
+        const string root = "api/residence/operations/";
+        busy = true;
+        error = message = null;
+        try
+        {
+            if (method is not null) await Api.Send<object>(method, path.StartsWith("api/", StringComparison.Ordinal) ? path : root + path, input);
+            if (Passes)
+                passRows = await Api.Get<PassView[]>(root + "passes");
+            else
+            {
+                residents = await Api.Get<ResidentView[]>(root + "residents");
+                if (Student && residents.FirstOrDefault()?.Profile is { } profile)
+                {
+                    (department, semester, phone, guardian, emergency) =
+                        (profile.Department, profile.Semester, profile.Phone, profile.Guardian, profile.EmergencyPhone);
+                }
+            }
+            message = status;
+            return true;
+        }
+        catch (HttpRequestException exception)
+        {
+            error = exception.Message;
+            return false;
+        }
+        finally { busy = false; }
+    }
+}

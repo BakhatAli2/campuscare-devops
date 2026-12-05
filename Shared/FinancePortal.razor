@@ -1,0 +1,224 @@
+@namespace CampusCare.Shared
+@inject ApiClient Api
+
+<div class="heading"><div><h1>@(Manager ? "Finance office" : Student ? "My fees" : "Finance overview")</h1>
+    <p>Invoices, verified payments and balances in PKR</p></div>
+    <button disabled="@busy" @onclick="Reload">Refresh</button>
+</div>
+@if (error is not null) { <p class="error" role="alert">@error</p> }
+@if (message is not null) { <p class="success" role="status">@message</p> }
+
+@if (overview is { } data)
+{
+    <div class="metrics">
+        <article class="metric panel">Invoices<strong>@data.Invoices.Length</strong></article>
+        <article class="metric panel">Collected<strong>@data.Invoices.Sum(invoice => invoice.Collected).ToString("N2")</strong></article>
+        <article class="metric panel">Outstanding<strong>@data.Invoices.Sum(invoice => invoice.Outstanding).ToString("N2")</strong></article>
+        <article class="metric panel">Overdue invoices<strong>@data.Invoices.Count(invoice => invoice.Outstanding > 0 && invoice.Due < DateOnly.FromDateTime(DateTime.Today))</strong></article>
+    </div>
+
+    @if (Manager)
+    {
+        <div class="columns">
+            <section class="panel stack">
+                <h2>Fee structure</h2>
+                <label>Name<input @bind="feeName" maxlength="80" placeholder="Monthly hostel fee" /></label>
+                <label>Amount (PKR)<input type="number" min="0.01" step="0.01" @bind="feeAmount" /></label>
+                <button class="primary" disabled="@busy" @onclick="AddFee">Create fee structure</button>
+                @foreach (var fee in data.Fees)
+                {
+                    <small>@fee.Name · PKR @fee.Amount.ToString("N2")</small>
+                }
+            </section>
+            <section class="panel stack">
+                <h2>Issue invoice</h2>
+                <label><span><input type="checkbox" @bind="bulk" /> Issue in bulk</span></label>
+                @if (bulk)
+                {
+                    <fieldset>
+                        <legend>Students</legend>
+                        @foreach (var student in data.Students)
+                        {
+                            <label><span><input type="checkbox" checked="@bulkStudents.Contains(student.Id)"
+                                @onchange="args => SelectStudent(student.Id, args)" /> @student.Name</span></label>
+                        }
+                    </fieldset>
+                }
+                else
+                {
+                    <label>Student<select @bind="studentId"><option value="@Guid.Empty">Choose a student</option>
+                        @foreach (var student in data.Students) { <option value="@student.Id">@student.Name</option> }
+                    </select></label>
+                }
+                <label>Fee structure<select @bind="feeId"><option value="@Guid.Empty">Choose a fee</option>
+                    @foreach (var fee in data.Fees) { <option value="@fee.Id">@fee.Name</option> }
+                </select></label>
+                <label>Billing month<input @bind="period" placeholder="YYYY-MM" maxlength="7" /></label>
+                <label>Due date<input type="date" @bind="due" /></label>
+                <label>Discount or scholarship (PKR)<input type="number" min="0" step="0.01" @bind="discount" /></label>
+                <label>Fine (PKR)<input type="number" min="0" step="0.01" @bind="fine" /></label>
+                <button class="primary" disabled="@busy" @onclick="AddInvoice">Issue invoice</button>
+            </section>
+        </div>
+    }
+
+    <section class="panel">
+        <div class="heading compact">
+            <h2>Invoices</h2>
+            @if (!Student)
+            {
+                <div class="top-actions">
+                    <button disabled="@busy" @onclick="PrepareReport">Prepare Excel report</button>
+                    @if (report is { } spreadsheet)
+                    {
+                        <a href="@("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64," + spreadsheet.Base64)"
+                            download="@spreadsheet.FileName">Download Excel</a>
+                    }
+                </div>
+            }
+        </div>
+        @if (data.Invoices.Length == 0) { <p>No invoices yet.</p> }
+        @foreach (var invoice in data.Invoices)
+        {
+            <article class="bulletin">
+                <h3>@invoice.FeeName · @invoice.Period</h3>
+                <p>@invoice.Student · Due @invoice.Due.ToString("dd MMM yyyy")</p>
+                <p>Total PKR @invoice.Total.ToString("N2") · Verified PKR @invoice.Collected.ToString("N2") · Outstanding PKR @invoice.Outstanding.ToString("N2")</p>
+                @if (invoice.Payments.Length > 0)
+                {
+                    <div class="scroll"><table><thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Review</th></tr></thead>
+                    <tbody>
+                    @foreach (var payment in invoice.Payments)
+                    {
+                        <tr>
+                            <td>@payment.Reference<small>@payment.Method · @payment.Submitted.ToLocalTime().ToString("dd MMM yyyy")</small></td>
+                            <td>@payment.Amount.ToString("N2")</td>
+                            <td><span class="pill">@payment.Status</span></td>
+                            <td>
+                                @if (Manager && payment.Status == "Pending")
+                                {
+                                    <button disabled="@busy" @onclick="() => Review(invoice.Id, payment.Id, true)">Approve</button>
+                                    <button disabled="@busy" @onclick="() => OpenRejection(payment.Id)">Reject</button>
+                                    @if (rejectId == payment.Id)
+                                    {
+                                        <label>Rejection reason<input @bind="reason" maxlength="300" /></label>
+                                        <button disabled="@busy" @onclick="() => Review(invoice.Id, payment.Id, false)">Confirm rejection</button>
+                                    }
+                                }
+                                else { @payment.Notes }
+                                @if (payment.Status == "Approved")
+                                {
+                                    <button disabled="@busy" @onclick="() => PrepareReceipt(invoice.Id, payment.Id)">Prepare receipt</button>
+                                    @if (receiptId == payment.Id && receipt is { } download)
+                                    {
+                                        <a href="@("data:application/pdf;base64," + download.Base64)" download="@download.FileName">Download PDF</a>
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody></table></div>
+                }
+                @if ((Manager || Student) && invoice.Outstanding > 0)
+                {
+                    @if (paymentInvoiceId == invoice.Id)
+                    {
+                        <div class="stack narrow">
+                            <label>Method<select @bind="method"><option>Bank transfer</option><option>Cash</option></select></label>
+                            <label>Payment reference<input @bind="reference" maxlength="80" /></label>
+                            <label>Amount (PKR)<input type="number" min="0.01" step="0.01" @bind="amount" /></label>
+                            <button class="primary" disabled="@busy" @onclick="() => Submit(invoice.Id)">Submit for verification</button>
+                            <button @onclick="() => paymentInvoiceId = null">Cancel</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <button @onclick="() => OpenPayment(invoice.Id)">Record payment reference</button>
+                    }
+                }
+            </article>
+        }
+    </section>
+}
+else if (busy)
+{
+    <p role="status">Loading finances…</p>
+}
+
+@code {
+    private FinanceOverview? overview;
+    private FinanceDownload? receipt, report;
+    private Guid? receiptId;
+    private string? error, message;
+    private string feeName = "", reference = "", reason = "", method = "Bank transfer";
+    private string period = DateTime.Today.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+    private DateOnly due = DateOnly.FromDateTime(DateTime.Today.AddDays(14));
+    private Guid studentId, feeId;
+    private Guid? paymentInvoiceId, rejectId;
+    private decimal feeAmount, discount, fine, amount;
+    private bool busy, bulk;
+    private readonly HashSet<Guid> bulkStudents = [];
+    private bool Manager => Api.Session?.Role is "Finance" or "SuperAdmin";
+    private bool Student => Api.Session?.Role == "Student";
+
+    protected override Task OnInitializedAsync() => Reload();
+    private Task Reload() => Run(async () => overview = await Api.Get<FinanceOverview>("api/finance/"));
+    private Task AddFee() => Save(HttpMethod.Post, "api/finance/fees", new FeeForm(feeName, feeAmount), "Fee structure created.");
+    private Task AddInvoice() => bulk
+        ? Save(HttpMethod.Post, "api/finance/invoices/bulk",
+            new BulkInvoiceForm(bulkStudents.ToArray(), feeId, period, due, discount, fine), "Invoices issued.")
+        : Save(HttpMethod.Post, "api/finance/invoices", new InvoiceForm(studentId, feeId, period, due, discount, fine), "Invoice issued.");
+
+    private void SelectStudent(Guid id, ChangeEventArgs args)
+    {
+        if (args.Value is true) bulkStudents.Add(id);
+        else bulkStudents.Remove(id);
+    }
+
+    private void OpenPayment(Guid id)
+    {
+        paymentInvoiceId = id;
+        reference = "";
+        method = "Bank transfer";
+        amount = 0;
+    }
+
+    private void OpenRejection(Guid id)
+    {
+        rejectId = id;
+        reason = "";
+    }
+
+    private Task Submit(Guid id) => Save(HttpMethod.Post, $"api/finance/invoices/{id}/payments",
+        new PaymentForm(reference, method, amount), "Payment reference submitted. It is pending verification.");
+
+    private Task Review(Guid id, Guid paymentId, bool approve) => Save(HttpMethod.Put, $"api/finance/invoices/{id}/payments/{paymentId}",
+        new PaymentDecision(approve, approve ? null : reason), approve ? "Payment verified." : "Payment rejected.");
+
+    private Task PrepareReport() => Run(async () =>
+        report = await Api.Get<FinanceDownload>("api/finance/reports/invoices"));
+
+    private Task PrepareReceipt(Guid invoiceId, Guid paymentId) => Run(async () =>
+    {
+        receipt = await Api.Get<FinanceDownload>($"api/finance/invoices/{invoiceId}/payments/{paymentId}/receipt");
+        receiptId = paymentId;
+    });
+
+    private Task Save(HttpMethod verb, string path, object input, string confirmation) => Run(async () =>
+    {
+        await Api.Send<object>(verb, path, input);
+        message = confirmation;
+        paymentInvoiceId = rejectId = null;
+        overview = await Api.Get<FinanceOverview>("api/finance/");
+    });
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        error = message = null;
+        try { await action(); }
+        catch (HttpRequestException exception) { error = exception.Message; }
+        finally { busy = false; }
+    }
+}
