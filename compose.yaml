@@ -1,3 +1,4 @@
+# App + Database, dono containers ek custom Docker network (campuscare-net) par
 services:
   postgres:
     image: postgres:17-alpine
@@ -12,8 +13,10 @@ services:
       interval: 3s
       timeout: 3s
       retries: 15
+    restart: unless-stopped
   app:
     build: .
+    image: ${APP_IMAGE:-campuscare-app:local}   # Jenkins yahan naya tag deta hai
     depends_on:
       postgres:
         condition: service_healthy
@@ -23,5 +26,9 @@ services:
       ConnectionStrings__Campus: "Host=postgres;Database=campuscare;Username=campuscare;Password=${POSTGRES_PASSWORD}"
       Ai__ApiKey: ${AI_API_KEY:-}
     ports: ["127.0.0.1:5080:8080"]
+    restart: unless-stopped
 volumes:
   campuscare-data:
+networks:
+  default:
+    name: campuscare-net
