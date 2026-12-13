@@ -175,3 +175,6 @@ This project uses Git, Jenkins, Docker, Prometheus and Grafana. (Section by part
 Automated pipeline test: Jenkins triggers on every push.
 
 Monitoring check: dashboard keeps working after redeploy.
+
+## DevOps Pipeline
+This project is built and deployed with Jenkins and Docker. (Section by Ali)
