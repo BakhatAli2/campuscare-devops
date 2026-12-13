@@ -178,3 +178,6 @@ Monitoring check: dashboard keeps working after redeploy.
 
 ## DevOps Pipeline
 This project is built and deployed with Jenkins and Docker. (Section by Ali)
+
+## DevOps Pipeline
+This project uses Git, Jenkins, Docker, Prometheus and Grafana. (Section by partner)
