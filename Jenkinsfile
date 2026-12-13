@@ -62,17 +62,22 @@ pipeline {
       }
     }
 
-    stage('7. Smoke Test') {
-      when { expression { env.GIT_BRANCH?.endsWith('main') } }
-      steps {
+  stage('7. Smoke Test') {
+    steps {
         sh '''
-          sleep 15
-          docker run --rm --network campuscare-net curlimages/curl:latest -fsS http://app:8080/healthz
+            for i in $(seq 1 12); do
+              if docker run --rm --network campuscare-net curlimages/curl:latest -fsS http://app:8080/healthz; then
+                echo "App is healthy"
+                exit 0
+              fi
+              echo "Attempt $i failed, retrying in 10s..."
+              sleep 10
+            done
+            echo "Smoke test failed"
+            exit 1
         '''
-      }
     }
-  }
-
+}
   post {
     success { echo "Deployed ${IMAGE}:${TAG}" }
     failure { echo 'Pipeline failed - console output check karo' }
