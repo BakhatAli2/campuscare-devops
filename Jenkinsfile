@@ -62,22 +62,24 @@ pipeline {
       }
     }
 
-  stage('7. Smoke Test') {
-    steps {
+    stage('7. Smoke Test') {
+      steps {
         sh '''
-            for i in $(seq 1 12); do
-              if docker run --rm --network campuscare-net curlimages/curl:latest -fsS http://app:8080/healthz; then
-                echo "App is healthy"
-                exit 0
-              fi
-              echo "Attempt $i failed, retrying in 10s..."
-              sleep 10
-            done
-            echo "Smoke test failed"
-            exit 1
+          for i in $(seq 1 12); do
+            if docker run --rm --network campuscare-net curlimages/curl:latest -fsS http://app:8080/healthz; then
+              echo "App is healthy"
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying in 10s..."
+            sleep 10
+          done
+          echo "Smoke test failed"
+          exit 1
         '''
+      }
     }
-}
+  }   // <-- yeh "stages" ka closing bracket tha jo missing tha
+
   post {
     success { echo "Deployed ${IMAGE}:${TAG}" }
     failure { echo 'Pipeline failed - console output check karo' }
