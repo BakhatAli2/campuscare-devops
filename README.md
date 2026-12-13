@@ -181,3 +181,5 @@ This project is built and deployed with Jenkins and Docker. (Section by Ali)
 
 ## DevOps Pipeline
 This project uses Git, Jenkins, Docker, Prometheus and Grafana. (Section by partner)
+
+Automated pipeline test: Jenkins triggers on every push.
